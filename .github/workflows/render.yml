@@ -1,0 +1,31 @@
+# Synthetic cloud render test (manual start only). Zero cost on a PUBLIC repo (standard runners free and unlimited).
+# Peak memory of the whole job tree is taken from /usr/bin/time -v (max RSS of the largest process) + free -m samples.
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      gl: { description: "WebGL backend", default: "swangle" }
+      concurrency: { description: "Remotion concurrency", default: "1" }
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Chrome headless shell system libraries
+        run: sudo apt-get update && sudo apt-get install -y libnss3 libdbus-1-3 libatk1.0-0 libgbm-dev libasound2t64 libxrandr2 libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 libatk-bridge2.0-0 libpango-1.0-0 libcairo2 libcups2
+      - run: npm install --no-audit --no-fund
+      - name: Render (memory sampled every second)
+        run: |
+          mkdir -p out
+          ( while true; do free -m | awk '/Mem:/{print $3}' >> out/used_mb.txt; sleep 1; done ) & SAMPLER=$!
+          /usr/bin/time -v node render.mjs Synth 0.5 "${{ inputs.gl }}" "${{ inputs.concurrency }}" 2> out/time.txt
+          kill $SAMPLER
+          sort -n out/used_mb.txt | tail -1 > out/peak_used_mb.txt
+          cat out/metrics.json; grep -E "Maximum resident|Elapsed" out/time.txt; echo "peak system used MB: $(cat out/peak_used_mb.txt)"
+      - uses: actions/upload-artifact@v4
+        with: { name: synth-render, path: out/, retention-days: 7 }
